@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gift tracker</title>
+<style>
+:root{--bg:#f4f6f8;--ink:#17202a;--mut:#5b6770;--line:#d9dee3;--acc:#0b6e4f;--bad:#b3261e;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:84px}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:1.35rem;margin:0 0 4px}h2{font-size:1.05rem;margin:22px 0 6px}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0}
+label{display:block;font-size:.9rem;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;font:inherit;padding:11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:12px 16px;background:var(--acc);color:#fff;width:100%;margin-top:14px}
+button:disabled{opacity:.55}
+:focus-visible{outline:3px solid #7ab8a3;outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}.n{text-align:right}
+.big{font-size:1.8rem;font-weight:700}.mut{color:var(--mut)}.bad{color:var(--bad)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{margin:0;border-radius:0;background:none;color:var(--mut);flex:1}
+nav button[aria-current=true]{color:var(--acc);box-shadow:inset 0 3px 0 var(--acc)}
+#msg{position:fixed;left:12px;right:12px;top:12px;max-width:496px;margin:auto;padding:12px;border-radius:8px;color:#fff;display:none;z-index:5}
+summary{font-weight:600;padding:6px 0}
+</style>
+</head>
+<body>
+<div id="msg" role="status"></div>
+<main id="app"></main>
+<nav id="nav" hidden></nav>
+<script src="https://accounts.google.com/gsi/client" async defer onload="initGsi()"></script>
+<script>
+const EXEC_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL';   // ends with /exec
+const CLIENT_ID = 'PASTE_YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
+
+let token = null, me = null, boot = null, tab = 'give';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rm = n => 'RM' + Number(n || 0).toLocaleString('en-MY', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+function say(t, bad) {
+  const m = $('#msg'); m.textContent = t; m.style.background = bad ? '#b3261e' : '#17202a'; m.style.display = 'block';
+  clearTimeout(say.t); say.t = setTimeout(() => m.style.display = 'none', 4500);
+}
+
+async function api(action, data) {
+  const r = await fetch(EXEC_URL, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({token, action, data})});
+  const j = await r.json();
+  if (!j.ok) {
+    if (j.error === 'AUTH') { signOut(); throw new Error('Your sign-in expired. Please sign in again.'); }
+    throw new Error(j.error === 'NOACCESS' ? 'This Google account is not on the team list. Ask the admin to add it.' : j.error);
+  }
+  return j.data;
+}
+
+function initGsi() {
+  google.accounts.id.initialize({client_id: CLIENT_ID, callback: r => { token = r.credential; try { sessionStorage.setItem('t', token); } catch (e) {} start(); }});
+  try { token = sessionStorage.getItem('t'); } catch (e) {}
+  token ? start() : signInView();
+}
+function signInView(note) {
+  $('#nav').hidden = true;
+  $('#app').innerHTML = `<h1>Gift tracker</h1><p class="mut">${esc(note || 'Sign in with your Google account to record gifts.')}</p><div id="gbtn"></div>`;
+  if (window.google && google.accounts) google.accounts.id.renderButton($('#gbtn'), {theme: 'outline', size: 'large'});
+}
+function signOut() { token = null; try { sessionStorage.removeItem('t'); } catch (e) {} signInView('Your sign-in expired. Please sign in again.'); }
+async function start() {
+  $('#app').innerHTML = '<p class="mut">Loading…</p>';
+  try { boot = await api('me'); me = boot.user; tab = 'give'; render(); }
+  catch (e) { signInView(e.message); }
+}
+
+function render() {
+  const t = [['give', 'Give gift'], ['acct', 'My account']];
+  if (me.role === 'Admin') t.push(['admin', 'Admin']);
+  const n = $('#nav'); n.hidden = false;
+  n.innerHTML = t.map(([k, l]) => `<button aria-current="${tab === k}" data-t="${k}">${l}</button>`).join('');
+  tab === 'give' ? giveView() : tab === 'acct' ? acctView() : adminView();
+}
+$('#nav').onclick = e => { if (e.target.dataset.t) { tab = e.target.dataset.t; render(); } };
+
+function giveView() {
+  if (!boot.gifts.length || !boot.locations.length) { $('#app').innerHTML = '<h1>Nothing to record yet</h1><p class="mut">Ask the admin to add gifts and locations in the Sheet.</p>'; return; }
+  const prods = [...new Set(boot.gifts.map(g => g.ProductVariant))];
+  $('#app').innerHTML = `<h1>Record a gift</h1><p class="mut">${esc(me.name)} · ${esc(me.email)}</p>
+  <div class="card">
+    <label for="cu">Customer name</label><input id="cu" autocomplete="off">
+    <label for="ar">Application reference</label><input id="ar" autocomplete="off">
+    <label for="pr">Product</label><select id="pr">${prods.map(p => `<option>${esc(p)}</option>`).join('')}</select>
+    <label for="gf">Gift</label><select id="gf"></select>
+    <label for="lo">Location and booth</label><select id="lo">${boot.locations.map((l, i) => `<option value="${i}">${esc(l.Location)} · booth ${esc(l.Booth)}</option>`).join('')}</select>
+    <div class="row"><div><label for="qt">Quantity</label><input id="qt" type="number" min="1" value="1" inputmode="numeric"></div>
+    <div><label for="rk">Remarks (optional)</label><input id="rk"></div></div>
+    <button id="go">Save gift</button>
+  </div>`;
+  const fill = () => $('#gf').innerHTML = boot.gifts.filter(g => g.ProductVariant === $('#pr').value).map(g => `<option value="${esc(g.GiftID)}">${esc(g.GiftName)}</option>`).join('');
+  fill(); $('#pr').onchange = fill;
+  let id = crypto.randomUUID();   // same id on a retry, so a double tap can't save twice
+  $('#go').onclick = async () => {
+    const b = $('#go'); b.disabled = true;
+    try {
+      const l = boot.locations[$('#lo').value];
+      const r = await api('give', {id, customer: $('#cu').value, appRef: $('#ar').value, giftId: $('#gf').value, location: l.Location, booth: l.Booth, qty: $('#qt').value, remarks: $('#rk').value});
+      say(r.duplicate ? 'Already saved.' : 'Saved · ' + rm(r.total));
+      id = crypto.randomUUID(); ['cu', 'ar', 'rk'].forEach(k => $('#' + k).value = ''); $('#qt').value = 1;
+      boot = await api('me');
+    } catch (e) { say(e.message, 1); }
+    b.disabled = false;
+  };
+}
+
+function acctView() {
+  const a = boot.account;
+  $('#app').innerHTML = `<h1>My account</h1>
+  <div class="card"><div class="mut">Outstanding</div><div class="big ${a.owing > 0 ? 'bad' : ''}">${rm(a.owing)}</div>
+  <p class="mut">${a.units} gifts · ${rm(a.distributed)} given out · ${rm(a.paid)} paid</p></div>
+  <h2>Recent gifts</h2><div class="card"><table><tr><th>Customer</th><th>Gift</th><th class="n">Amount</th></tr>
+  ${boot.recent.map(r => `<tr><td>${esc(r.Customer)}<br><span class="mut">${esc(r.AppRef)}</span></td><td>${esc(r.Gift)} ×${esc(r.Qty)}</td><td class="n">${rm(r.Total)}</td></tr>`).join('') || '<tr><td class="mut" colspan="3">None yet</td></tr>'}</table></div>`;
+}
+
+async function adminView() {
+  $('#app').innerHTML = '<p class="mut">Loading…</p>';
+  let s; try { s = await api('summary'); } catch (e) { say(e.message, 1); return; }
+  const opts = a => a.map(x => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join('');
+  const tbl = (h, rows) => `<table><tr>${h.map((x, i) => `<th class="${i ? 'n' : ''}">${x}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((x, i) => `<td class="${i ? 'n' : ''}">${esc(x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const gifts = opts(s.stock.map(g => [g.id, g.name + ' (' + g.variant + ')']));
+  $('#app').innerHTML = `<h1>Admin</h1>
+  ${s.check.diff ? `<div class="card bad"><b>Records out of step.</b> Stock movements and gift records differ by ${s.check.diff} units. Check the Ledger and Distributions tabs.</div>` : ''}
+  <p class="mut">Today: ${s.today.units} gifts · ${rm(s.today.cost)} given out · ${rm(s.today.paid)} received</p>
+  <h2>Who owes what</h2><div class="card">${tbl(['Name', 'Gifts', 'Given', 'Paid', 'Owing'], s.accounts.map(a => [a.name, a.units, rm(a.distributed), rm(a.paid), rm(a.owing)]))}</div>
+  <h2>Stock</h2><div class="card">${tbl(['Gift', 'In stock', 'Cost'], s.stock.map(g => [g.name + ' (' + g.variant + ')', g.stock, rm(g.cost)]))}</div>
+  <h2>Locations</h2><div class="card">${tbl(['Location', 'Gifts', 'Cost'], s.locations.map(l => [l.name, l.units, rm(l.cost)])) }</div>
+  <h2>Actions</h2>
+  <div class="card"><details><summary>Record a payment received</summary>
+    <label for="pe">Salesperson</label><select id="pe">${opts(s.team.map(t => [t.email, t.name]))}</select>
+    <div class="row"><div><label for="pm">Amount (RM)</label><input id="pm" type="number" step="0.01" min="0" inputmode="decimal"></div>
+    <div><label for="pt">Method</label><select id="pt"><option>Cash</option><option>Bank transfer</option><option>DuitNow</option><option>Other</option></select></div></div>
+    <label for="pf">Reference (optional)</label><input id="pf"><button id="pa">Save payment</button></details></div>
+  <div class="card"><details><summary>Record a bulk purchase</summary>
+    <label for="pg">Gift</label><select id="pg">${gifts}</select>
+    <div class="row"><div><label for="pq">Quantity</label><input id="pq" type="number" min="1" inputmode="numeric"></div>
+    <div><label for="pc">Unit cost (RM)</label><input id="pc" type="number" step="0.01" min="0" inputmode="decimal"></div></div>
+    <label for="ps">Supplier (optional)</label><input id="ps"><label for="pi">Invoice no. (optional)</label><input id="pi"><button id="pu">Save purchase</button></details></div>
+  <div class="card"><details><summary>Daily stock count</summary>
+    <label for="cg">Gift</label><select id="cg">${gifts}</select>
+    <label for="cc">Counted quantity</label><input id="cc" type="number" min="0" inputmode="numeric">
+    <button id="sc">Save count</button></details></div>`;
+  const act = async (btn, action, data, okMsg) => {
+    btn.disabled = true;
+    try { const r = await api(action, data); say(okMsg(r)); adminView(); } catch (e) { say(e.message, 1); btn.disabled = false; }
+  };
+  $('#pa').onclick = e => act(e.target, 'payment', {email: $('#pe').value, amount: $('#pm').value, method: $('#pt').value, ref: $('#pf').value}, r => 'Payment saved · owing ' + rm(r.owing));
+  $('#pu').onclick = e => act(e.target, 'purchase', {giftId: $('#pg').value, qty: $('#pq').value, unitCost: $('#pc').value, supplier: $('#ps').value, ref: $('#pi').value}, () => 'Purchase saved');
+  $('#sc').onclick = e => act(e.target, 'count', {giftId: $('#cg').value, counted: $('#cc').value}, r => r.diff ? `Counted ${r.counted}, expected ${r.expected}. Stock adjusted by ${r.diff}.` : 'Count matches the records.');
+}
+</script>
+</body>
+</html>
