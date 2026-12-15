@@ -26,6 +26,8 @@ nav button{margin:0;border-radius:0;background:none;color:var(--mut);flex:1}
 nav button[aria-current=true]{color:var(--acc);box-shadow:inset 0 3px 0 var(--acc)}
 #msg{position:fixed;left:12px;right:12px;top:12px;max-width:496px;margin:auto;padding:12px;border-radius:8px;color:#fff;display:none;z-index:5}
 summary{font-weight:600;padding:6px 0}
+.chk{display:flex;gap:10px;align-items:center;padding:6px 0;font-size:1rem;color:var(--ink);margin:0}.chk input{width:auto}
+@media print{nav,#msg,.noprint{display:none!important}body{background:#fff;padding:0}main{max-width:none;padding:0}.card{border:0;padding:0}table{font-size:.8rem}tr{page-break-inside:avoid}@page{margin:12mm}}
 </style>
 </head>
 <body>
@@ -75,10 +77,10 @@ async function start() {
 
 function render() {
   const t = [['give', 'Give gift'], ['acct', 'My account']];
-  if (me.role === 'Admin') t.push(['admin', 'Admin']);
+  if (me.role === 'Admin') t.push(['admin', 'Admin'], ['gifts', 'Gifts']);
   const n = $('#nav'); n.hidden = false;
   n.innerHTML = t.map(([k, l]) => `<button aria-current="${tab === k}" data-t="${k}">${l}</button>`).join('');
-  tab === 'give' ? giveView() : tab === 'acct' ? acctView() : adminView();
+  tab === 'give' ? giveView() : tab === 'acct' ? acctView() : tab === 'gifts' ? giftsView() : adminView();
 }
 $('#nav').onclick = e => { if (e.target.dataset.t) { tab = e.target.dataset.t; render(); } };
 
@@ -87,13 +89,17 @@ function giveView() {
   const prods = [...new Set(boot.gifts.map(g => g.ProductVariant))];
   $('#app').innerHTML = `<h1>Record a gift</h1><p class="mut">${esc(me.name)} · ${esc(me.email)}</p>
   <div class="card">
-    <label for="cu">Customer name</label><input id="cu" autocomplete="off">
-    <label for="ar">Application reference</label><input id="ar" autocomplete="off">
+    <label for="cu">Customer name (optional)</label><input id="cu" autocomplete="off">
+    <label for="ar">Application reference (optional)</label><input id="ar" autocomplete="off">
     <label for="pr">Product</label><select id="pr">${prods.map(p => `<option>${esc(p)}</option>`).join('')}</select>
     <label for="gf">Gift</label><select id="gf"></select>
     <label for="lo">Location and booth</label><select id="lo">${boot.locations.map((l, i) => `<option value="${i}">${esc(l.Location)} · booth ${esc(l.Booth)}</option>`).join('')}</select>
     <div class="row"><div><label for="qt">Quantity</label><input id="qt" type="number" min="1" value="1" inputmode="numeric"></div>
     <div><label for="rk">Remarks (optional)</label><input id="rk"></div></div>
+    <details><summary>Split this gift with other team members</summary>
+      <p class="mut">The cost is shared equally between you and the people you tick.</p>
+      ${boot.team.map(t => `<label class="chk"><input type="checkbox" class="sp" value="${esc(t.email)}">${esc(t.name)}</label>`).join('') || '<p class="mut">No other team members yet.</p>'}
+    </details>
     <button id="go">Save gift</button>
   </div>`;
   const fill = () => $('#gf').innerHTML = boot.gifts.filter(g => g.ProductVariant === $('#pr').value).map(g => `<option value="${esc(g.GiftID)}">${esc(g.GiftName)}</option>`).join('');
@@ -103,9 +109,9 @@ function giveView() {
     const b = $('#go'); b.disabled = true;
     try {
       const l = boot.locations[$('#lo').value];
-      const r = await api('give', {id, customer: $('#cu').value, appRef: $('#ar').value, giftId: $('#gf').value, location: l.Location, booth: l.Booth, qty: $('#qt').value, remarks: $('#rk').value});
-      say(r.duplicate ? 'Already saved.' : 'Saved · ' + rm(r.total));
-      id = crypto.randomUUID(); ['cu', 'ar', 'rk'].forEach(k => $('#' + k).value = ''); $('#qt').value = 1;
+      const r = await api('give', {id, customer: $('#cu').value, appRef: $('#ar').value, giftId: $('#gf').value, location: l.Location, booth: l.Booth, qty: $('#qt').value, remarks: $('#rk').value, splitWith: [...document.querySelectorAll('.sp:checked')].map(c => c.value)});
+      say(r.duplicate ? 'Already saved.' : (r.split > 1 ? 'Saved · your share ' : 'Saved · ') + rm(r.total));
+      id = crypto.randomUUID(); ['cu', 'ar', 'rk'].forEach(k => $('#' + k).value = ''); $('#qt').value = 1; document.querySelectorAll('.sp').forEach(c => c.checked = false);
       boot = await api('me');
     } catch (e) { say(e.message, 1); }
     b.disabled = false;
@@ -116,9 +122,9 @@ function acctView() {
   const a = boot.account;
   $('#app').innerHTML = `<h1>My account</h1>
   <div class="card"><div class="mut">Outstanding</div><div class="big ${a.owing > 0 ? 'bad' : ''}">${rm(a.owing)}</div>
-  <p class="mut">${a.units} gifts · ${rm(a.distributed)} given out · ${rm(a.paid)} paid</p></div>
+  <p class="mut">${+Number(a.units).toFixed(2)} gifts · ${rm(a.distributed)} given out · ${rm(a.paid)} paid</p></div>
   <h2>Recent gifts</h2><div class="card"><table><tr><th>Customer</th><th>Gift</th><th class="n">Amount</th></tr>
-  ${boot.recent.map(r => `<tr><td>${esc(r.Customer)}<br><span class="mut">${esc(r.AppRef)}</span></td><td>${esc(r.Gift)} ×${esc(r.Qty)}</td><td class="n">${rm(r.Total)}</td></tr>`).join('') || '<tr><td class="mut" colspan="3">None yet</td></tr>'}</table></div>`;
+  ${boot.recent.map(r => `<tr><td>${esc(r.Customer) || '—'}<br><span class="mut">${esc(r.AppRef)}</span></td><td>${esc(r.Gift)} ×${+Number(r.Qty).toFixed(2)}</td><td class="n">${rm(r.Total)}</td></tr>`).join('') || '<tr><td class="mut" colspan="3">None yet</td></tr>'}</table></div>`;
 }
 
 async function adminView() {
@@ -130,24 +136,28 @@ async function adminView() {
   $('#app').innerHTML = `<h1>Admin</h1>
   ${s.check.diff ? `<div class="card bad"><b>Records out of step.</b> Stock movements and gift records differ by ${s.check.diff} units. Check the Ledger and Distributions tabs.</div>` : ''}
   <p class="mut">Today: ${s.today.units} gifts · ${rm(s.today.cost)} given out · ${rm(s.today.paid)} received</p>
-  <h2>Who owes what</h2><div class="card">${tbl(['Name', 'Gifts', 'Given', 'Paid', 'Owing'], s.accounts.map(a => [a.name, a.units, rm(a.distributed), rm(a.paid), rm(a.owing)]))}</div>
+  <h2>Who owes what</h2><div class="card">${tbl(['Name', 'Gifts', 'Given', 'Paid', 'Owing'], s.accounts.map(a => [a.name, +Number(a.units).toFixed(2), rm(a.distributed), rm(a.paid), rm(a.owing)]))}</div>
   <h2>Stock</h2><div class="card">${tbl(['Gift', 'In stock', 'Cost'], s.stock.map(g => [g.name + ' (' + g.variant + ')', g.stock, rm(g.cost)]))}</div>
-  <h2>Locations</h2><div class="card">${tbl(['Location', 'Gifts', 'Cost'], s.locations.map(l => [l.name, l.units, rm(l.cost)])) }</div>
+  <h2>Locations</h2><div class="card">${tbl(['Location', 'Gifts', 'Cost'], s.locations.map(l => [l.name, +Number(l.units).toFixed(2), rm(l.cost)])) }</div>
   <h2>Actions</h2>
   <div class="card"><details><summary>Record a payment received</summary>
     <label for="pe">Salesperson</label><select id="pe">${opts(s.team.map(t => [t.email, t.name]))}</select>
     <div class="row"><div><label for="pm">Amount (RM)</label><input id="pm" type="number" step="0.01" min="0" inputmode="decimal"></div>
     <div><label for="pt">Method</label><select id="pt"><option>Cash</option><option>Bank transfer</option><option>DuitNow</option><option>Other</option></select></div></div>
     <label for="pf">Reference (optional)</label><input id="pf"><button id="pa">Save payment</button></details></div>
-  <div class="card"><details><summary>Record a bulk purchase</summary>
+  <div class="card"><details><summary>Add stock (bulk purchase)</summary>
     <label for="pg">Gift</label><select id="pg">${gifts}</select>
     <div class="row"><div><label for="pq">Quantity</label><input id="pq" type="number" min="1" inputmode="numeric"></div>
-    <div><label for="pc">Unit cost (RM)</label><input id="pc" type="number" step="0.01" min="0" inputmode="decimal"></div></div>
+    <div><label for="pc">Unit cost (RM, optional)</label><input id="pc" type="number" step="0.01" min="0" inputmode="decimal"></div></div>
     <label for="ps">Supplier (optional)</label><input id="ps"><label for="pi">Invoice no. (optional)</label><input id="pi"><button id="pu">Save purchase</button></details></div>
   <div class="card"><details><summary>Daily stock count</summary>
     <label for="cg">Gift</label><select id="cg">${gifts}</select>
     <label for="cc">Counted quantity</label><input id="cc" type="number" min="0" inputmode="numeric">
-    <button id="sc">Save count</button></details></div>`;
+    <button id="sc">Save count</button></details></div>
+  <div class="card"><details><summary>PDF report</summary>
+    <div class="row"><div><label for="rf">From</label><input id="rf" type="date" value="${new Date().toLocaleDateString('en-CA').slice(0, 8)}01"></div>
+    <div><label for="rt">To</label><input id="rt" type="date" value="${new Date().toLocaleDateString('en-CA')}"></div></div>
+    <button id="rp">Create report</button></details></div>`;
   const act = async (btn, action, data, okMsg) => {
     btn.disabled = true;
     try { const r = await api(action, data); say(okMsg(r)); adminView(); } catch (e) { say(e.message, 1); btn.disabled = false; }
@@ -155,6 +165,52 @@ async function adminView() {
   $('#pa').onclick = e => act(e.target, 'payment', {email: $('#pe').value, amount: $('#pm').value, method: $('#pt').value, ref: $('#pf').value}, r => 'Payment saved · owing ' + rm(r.owing));
   $('#pu').onclick = e => act(e.target, 'purchase', {giftId: $('#pg').value, qty: $('#pq').value, unitCost: $('#pc').value, supplier: $('#ps').value, ref: $('#pi').value}, () => 'Purchase saved');
   $('#sc').onclick = e => act(e.target, 'count', {giftId: $('#cg').value, counted: $('#cc').value}, r => r.diff ? `Counted ${r.counted}, expected ${r.expected}. Stock adjusted by ${r.diff}.` : 'Count matches the records.');
+  $('#rp').onclick = async e => {
+    e.target.disabled = true;
+    try { reportView(await api('report', {from: $('#rf').value, to: $('#rt').value})); }
+    catch (er) { say(er.message, 1); e.target.disabled = false; }
+  };
+}
+
+async function giftsView() {
+  $('#app').innerHTML = '<p class="mut">Loading…</p>';
+  let s; try { s = await api('summary'); } catch (e) { say(e.message, 1); return; }
+  const row = g => `<div class="card" data-id="${esc(g.id)}"><b>${esc(g.id)}</b> <span class="mut">· ${g.stock} in stock</span>
+    <label>Gift name</label><input class="gn" value="${esc(g.name)}">
+    <div class="row"><div><label>Type</label><input class="gv" value="${esc(g.variant)}"></div>
+    <div><label>Unit cost (RM)</label><input class="gc" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(g.cost)}"></div></div>
+    <label class="chk"><input type="checkbox" class="ga"${g.active ? ' checked' : ''}> Show this gift to salespeople</label>
+    <button class="gs">Save</button></div>`;
+  $('#app').innerHTML = `<h1>Gifts</h1><p class="mut">A new cost applies to gifts recorded from now on. Past records keep the cost they had.</p>
+  <h2>Add a gift</h2><div class="card"><label for="nn">Gift name</label><input id="nn">
+    <div class="row"><div><label for="nv">Type</label><input id="nv" value="Any"></div>
+    <div><label for="nc">Unit cost (RM)</label><input id="nc" type="number" step="0.01" min="0" inputmode="decimal"></div></div>
+    <button id="na">Add gift</button></div>
+  <h2>Existing gifts</h2>${s.stock.map(row).join('') || '<p class="mut">No gifts yet.</p>'}`;
+  const save = async (btn, data, msg) => { btn.disabled = true; try { await api('giftSave', data); say(msg); giftsView(); } catch (e) { say(e.message, 1); btn.disabled = false; } };
+  $('#na').onclick = e => save(e.target, {name: $('#nn').value, variant: $('#nv').value, cost: $('#nc').value, active: true}, 'Gift added');
+  document.querySelectorAll('.gs').forEach(b => b.onclick = e => {
+    const c = e.target.closest('.card');
+    save(e.target, {id: c.dataset.id, name: c.querySelector('.gn').value, variant: c.querySelector('.gv').value, cost: c.querySelector('.gc').value, active: c.querySelector('.ga').checked}, 'Saved');
+  });
+}
+
+function reportView(r) {
+  const q = n => +Number(n).toFixed(2);
+  const T = (h, rows, n = 1) => `<table><tr>${h.map((x, i) => `<th class="${i >= n ? 'n' : ''}">${x}</th>`).join('')}</tr>${rows.map(c => `<tr>${c.map((x, i) => `<td class="${i >= n ? 'n' : ''}">${esc(x)}</td>`).join('')}</tr>`).join('') || '<tr><td class="mut" colspan="9">None</td></tr>'}</table>`;
+  $('#nav').hidden = true;
+  $('#app').innerHTML = `<div class="noprint"><button id="pdf">Save as PDF</button><button id="bk" style="background:#5b6770">Back</button></div>
+  <h1>Gift report</h1><p class="mut">${esc(r.from || 'start')} to ${esc(r.to || 'today')} · created ${esc(r.generated)}</p>
+  <div class="card">Gifts given out: <b>${q(r.totals.units)}</b> · Cost: <b>${rm(r.totals.cost)}</b> · Payments received: <b>${rm(r.totals.paid)}</b></div>
+  <h2>By salesperson</h2>${T(['Name', 'Gifts', 'Cost'], r.byPerson.map(x => [x.name, q(x.units), rm(x.cost)]))}
+  <h2>By gift</h2>${T(['Gift', 'Qty', 'Cost'], r.byGift.map(x => [x.name, q(x.units), rm(x.cost)]))}
+  <h2>By location and booth</h2>${T(['Location', 'Gifts', 'Cost'], r.byLocation.map(x => [x.name, q(x.units), rm(x.cost)]))}
+  <h2>Balances (all time)</h2>${T(['Name', 'Given', 'Paid', 'Owing'], r.balances.map(a => [a.name, rm(a.distributed), rm(a.paid), rm(a.owing)]))}
+  <h2>Stock now</h2>${T(['Gift', 'In stock', 'Cost'], r.stock.map(g => [g.name, g.stock, rm(g.cost)]))}
+  <h2>Payments received</h2>${T(['Date', 'Name', 'Amount', 'Method'], r.payments.map(p => [p.date, p.who, rm(p.amount), p.method]), 2)}
+  <h2>Gift details</h2>${T(['Date', 'Salesperson', 'Customer', 'Ref', 'Gift', 'Qty', 'Total'], r.details.map(x => [x.date, x.who, x.customer || '—', x.appRef || '—', x.gift, q(x.qty), rm(x.total)]), 5)}`;
+  $('#pdf').onclick = () => { const t = document.title; document.title = 'Gift report ' + (r.from || '') + ' to ' + (r.to || ''); window.print(); document.title = t; };
+  $('#bk').onclick = () => { $('#nav').hidden = false; render(); };
 }
 </script>
 </body>
