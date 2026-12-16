@@ -124,7 +124,9 @@ function acctView() {
   <div class="card"><div class="mut">Outstanding</div><div class="big ${a.owing > 0 ? 'bad' : ''}">${rm(a.owing)}</div>
   <p class="mut">${+Number(a.units).toFixed(2)} gifts · ${rm(a.distributed)} given out · ${rm(a.paid)} paid</p></div>
   <h2>Recent gifts</h2><div class="card"><table><tr><th>Customer</th><th>Gift</th><th class="n">Amount</th></tr>
-  ${boot.recent.map(r => `<tr><td>${esc(r.Customer) || '—'}<br><span class="mut">${esc(r.AppRef)}</span></td><td>${esc(r.Gift)} ×${+Number(r.Qty).toFixed(2)}</td><td class="n">${rm(r.Total)}</td></tr>`).join('') || '<tr><td class="mut" colspan="3">None yet</td></tr>'}</table></div>`;
+  ${boot.recent.map(r => `<tr><td>${esc(r.Customer) || '—'}<br><span class="mut">${esc(r.AppRef)}</span></td><td>${esc(r.Gift)} ×${+Number(r.Qty).toFixed(2)}</td><td class="n">${rm(r.Total)}</td></tr>`).join('') || '<tr><td class="mut" colspan="3">None yet</td></tr>'}</table></div>
+  <h2>My payments</h2><div class="card"><table><tr><th>Date</th><th>Method</th><th class="n">Amount</th></tr>
+  ${(boot.payments || []).map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.method)}</td><td class="n">${rm(p.amount)}</td></tr>`).join('') || '<tr><td class="mut" colspan="3">None yet</td></tr>'}</table></div>`;
 }
 
 async function adminView() {
@@ -133,8 +135,11 @@ async function adminView() {
   const opts = a => a.map(x => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join('');
   const tbl = (h, rows) => `<table><tr>${h.map((x, i) => `<th class="${i ? 'n' : ''}">${x}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((x, i) => `<td class="${i ? 'n' : ''}">${esc(x)}</td>`).join('')}</tr>`).join('')}</table>`;
   const gifts = opts(s.stock.map(g => [g.id, g.name + ' (' + g.variant + ')']));
+  const today = new Date().toLocaleDateString('en-CA'), open = p => p.active && (!p.start || p.start <= today) && (!p.end || p.end >= today);
+  const low = s.stock.filter(g => g.active && g.reorder > 0 && g.stock <= g.reorder);
   $('#app').innerHTML = `<h1>Admin</h1>
   ${s.check.diff ? `<div class="card bad"><b>Records out of step.</b> Stock movements and gift records differ by ${s.check.diff} units. Check the Ledger and Distributions tabs.</div>` : ''}
+  ${low.length ? `<div class="card bad"><b>Low stock:</b> ${low.map(g => esc(g.name) + ' (' + g.stock + ' left)').join(', ')}</div>` : ''}
   <p class="mut">Today: ${s.today.units} gifts · ${rm(s.today.cost)} given out · ${rm(s.today.paid)} received</p>
   <h2>Who owes what</h2><div class="card">${tbl(['Name', 'Gifts', 'Given', 'Paid', 'Owing'], s.accounts.map(a => [a.name, +Number(a.units).toFixed(2), rm(a.distributed), rm(a.paid), rm(a.owing)]))}</div>
   <h2>Stock</h2><div class="card">${tbl(['Gift', 'In stock', 'Cost'], s.stock.map(g => [g.name + ' (' + g.variant + ')', g.stock, rm(g.cost)]))}</div>
@@ -154,6 +159,29 @@ async function adminView() {
     <label for="cg">Gift</label><select id="cg">${gifts}</select>
     <label for="cc">Counted quantity</label><input id="cc" type="number" min="0" inputmode="numeric">
     <button id="sc">Save count</button></details></div>
+  <div class="card"><details><summary>Returned or damaged gifts</summary>
+    <label for="mk">What happened</label><select id="mk"><option value="Return">Returned to stock (credits a salesperson)</option><option value="Damaged">Damaged or lost (written off)</option></select>
+    <label for="mg">Gift</label><select id="mg">${gifts}</select>
+    <label for="mq">Quantity</label><input id="mq" type="number" min="1" inputmode="numeric">
+    <label for="ms">Salesperson to credit (returns only)</label><select id="ms">${opts(s.team.map(t => [t.email, t.name]))}</select>
+    <label for="ma">Amount to credit in RM (optional, default is the gift's current cost)</label><input id="ma" type="number" step="0.01" min="0" inputmode="decimal">
+    <label for="mn">Note (optional)</label><input id="mn">
+    <button id="mv">Save</button></details></div>
+  <div class="card"><details><summary>Locations and dates</summary>
+    <p class="mut">Salespeople see a location only while today is between its start and end dates. Leave both dates empty for always available.</p>
+    <h2>Add a location</h2>
+    <label for="lc">Location (mall or place)</label><input id="lc">
+    <div class="row"><div><label for="lb">Booth</label><input id="lb"></div><div></div></div>
+    <div class="row"><div><label for="ls">Start date</label><input id="ls" type="date"></div><div><label for="le">End date</label><input id="le" type="date"></div></div>
+    <button id="la">Add location</button>
+    <h2>Existing locations</h2>
+    ${s.places.map(p => `<div class="card" data-key="${esc(p.key)}"><span class="mut">${open(p) ? 'Open now' : 'Not available now'}</span>
+      <label>Location</label><input class="pl" value="${esc(p.location)}">
+      <div class="row"><div><label>Booth</label><input class="pb" value="${esc(p.booth)}"></div><div></div></div>
+      <div class="row"><div><label>Start date</label><input class="ps" type="date" value="${esc(p.start)}"></div><div><label>End date</label><input class="pe" type="date" value="${esc(p.end)}"></div></div>
+      <label class="chk"><input type="checkbox" class="pa"${p.active ? ' checked' : ''}> Active</label>
+      <button class="pv">Save</button></div>`).join('') || '<p class="mut">No locations yet.</p>'}
+  </details></div>
   <div class="card"><details><summary>PDF report</summary>
     <div class="row"><div><label for="rf">From</label><input id="rf" type="date" value="${new Date().toLocaleDateString('en-CA').slice(0, 8)}01"></div>
     <div><label for="rt">To</label><input id="rt" type="date" value="${new Date().toLocaleDateString('en-CA')}"></div></div>
@@ -165,6 +193,12 @@ async function adminView() {
   $('#pa').onclick = e => act(e.target, 'payment', {email: $('#pe').value, amount: $('#pm').value, method: $('#pt').value, ref: $('#pf').value}, r => 'Payment saved · owing ' + rm(r.owing));
   $('#pu').onclick = e => act(e.target, 'purchase', {giftId: $('#pg').value, qty: $('#pq').value, unitCost: $('#pc').value, supplier: $('#ps').value, ref: $('#pi').value}, () => 'Purchase saved');
   $('#sc').onclick = e => act(e.target, 'count', {giftId: $('#cg').value, counted: $('#cc').value}, r => r.diff ? `Counted ${r.counted}, expected ${r.expected}. Stock adjusted by ${r.diff}.` : 'Count matches the records.');
+  $('#mv').onclick = e => act(e.target, 'stockMove', {kind: $('#mk').value, giftId: $('#mg').value, qty: $('#mq').value, email: $('#ms').value, amount: $('#ma').value, note: $('#mn').value}, r => r.credited !== undefined ? 'Return saved · credited ' + rm(r.credited) : 'Damaged gifts written off');
+  $('#la').onclick = e => act(e.target, 'locSave', {location: $('#lc').value, booth: $('#lb').value, start: $('#ls').value, end: $('#le').value}, () => 'Location added');
+  document.querySelectorAll('.pv').forEach(b => b.onclick = e => {
+    const c = e.target.closest('.card');
+    act(e.target, 'locSave', {key: c.dataset.key, location: c.querySelector('.pl').value, booth: c.querySelector('.pb').value, start: c.querySelector('.ps').value, end: c.querySelector('.pe').value, active: c.querySelector('.pa').checked}, () => 'Saved');
+  });
   $('#rp').onclick = async e => {
     e.target.disabled = true;
     try { reportView(await api('report', {from: $('#rf').value, to: $('#rt').value})); }
@@ -179,19 +213,21 @@ async function giftsView() {
     <label>Gift name</label><input class="gn" value="${esc(g.name)}">
     <div class="row"><div><label>Type</label><input class="gv" value="${esc(g.variant)}"></div>
     <div><label>Unit cost (RM)</label><input class="gc" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(g.cost)}"></div></div>
+    <label>Warn when stock is at or below (0 = no warning)</label><input class="gr" type="number" min="0" inputmode="numeric" value="${esc(g.reorder)}">
     <label class="chk"><input type="checkbox" class="ga"${g.active ? ' checked' : ''}> Show this gift to salespeople</label>
     <button class="gs">Save</button></div>`;
   $('#app').innerHTML = `<h1>Gifts</h1><p class="mut">A new cost applies to gifts recorded from now on. Past records keep the cost they had.</p>
   <h2>Add a gift</h2><div class="card"><label for="nn">Gift name</label><input id="nn">
     <div class="row"><div><label for="nv">Type</label><input id="nv" value="Any"></div>
     <div><label for="nc">Unit cost (RM)</label><input id="nc" type="number" step="0.01" min="0" inputmode="decimal"></div></div>
+    <label for="nr">Warn when stock is at or below (optional)</label><input id="nr" type="number" min="0" inputmode="numeric">
     <button id="na">Add gift</button></div>
   <h2>Existing gifts</h2>${s.stock.map(row).join('') || '<p class="mut">No gifts yet.</p>'}`;
   const save = async (btn, data, msg) => { btn.disabled = true; try { await api('giftSave', data); say(msg); giftsView(); } catch (e) { say(e.message, 1); btn.disabled = false; } };
-  $('#na').onclick = e => save(e.target, {name: $('#nn').value, variant: $('#nv').value, cost: $('#nc').value, active: true}, 'Gift added');
+  $('#na').onclick = e => save(e.target, {name: $('#nn').value, variant: $('#nv').value, cost: $('#nc').value, reorder: $('#nr').value, active: true}, 'Gift added');
   document.querySelectorAll('.gs').forEach(b => b.onclick = e => {
     const c = e.target.closest('.card');
-    save(e.target, {id: c.dataset.id, name: c.querySelector('.gn').value, variant: c.querySelector('.gv').value, cost: c.querySelector('.gc').value, active: c.querySelector('.ga').checked}, 'Saved');
+    save(e.target, {id: c.dataset.id, name: c.querySelector('.gn').value, variant: c.querySelector('.gv').value, cost: c.querySelector('.gc').value, reorder: c.querySelector('.gr').value, active: c.querySelector('.ga').checked}, 'Saved');
   });
 }
 
