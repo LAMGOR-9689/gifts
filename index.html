@@ -24,7 +24,7 @@ th{color:var(--mut);font-weight:600}.n{text-align:right}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav button{margin:0;border-radius:0;background:none;color:var(--mut);flex:1}
 nav button[aria-current=true]{color:var(--acc);box-shadow:inset 0 3px 0 var(--acc)}
-#msg{position:fixed;left:12px;right:12px;top:12px;max-width:496px;margin:auto;padding:12px;border-radius:8px;color:#fff;display:none;z-index:5}
+#msg{position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));max-width:496px;margin:auto;padding:12px;border-radius:8px;color:#fff;display:none;z-index:5}
 summary{font-weight:600;padding:6px 0}
 .chk{display:flex;gap:10px;align-items:center;padding:6px 0;font-size:1rem;color:var(--ink);margin:0}.chk input{width:auto}
 @media print{nav,#msg,.noprint{display:none!important}body{background:#fff;padding:0}main{max-width:none;padding:0}.card{border:0;padding:0}table{font-size:.8rem}tr{page-break-inside:avoid}@page{margin:12mm}}
@@ -87,7 +87,7 @@ $('#nav').onclick = e => { if (e.target.dataset.t) { tab = e.target.dataset.t; r
 function giveView() {
   if (!boot.gifts.length || !boot.locations.length) { $('#app').innerHTML = '<h1>Nothing to record yet</h1><p class="mut">Ask the admin to add gifts and locations in the Sheet.</p>'; return; }
   const prods = [...new Set(boot.gifts.map(g => g.ProductVariant))];
-  $('#app').innerHTML = `<h1>Record a gift</h1><p class="mut">${esc(me.name)} · ${esc(me.email)}</p>
+  $('#app').innerHTML = `<h1>Record a gift</h1><p class="mut">${esc(me.name)} · ${esc(me.email)}</p><div id="ok" role="status" aria-live="polite"></div>
   <div class="card">
     <label for="cu">Customer name (optional)</label><input id="cu" autocomplete="off">
     <label for="ar">Application reference (optional)</label><input id="ar" autocomplete="off">
@@ -106,15 +106,22 @@ function giveView() {
   fill(); $('#pr').onchange = fill;
   let id = crypto.randomUUID();   // same id on a retry, so a double tap can't save twice
   $('#go').onclick = async () => {
-    const b = $('#go'); b.disabled = true;
+    const b = $('#go'); b.disabled = true; b.textContent = 'Saving…'; $('#ok').innerHTML = '';
     try {
       const l = boot.locations[$('#lo').value];
       const r = await api('give', {id, customer: $('#cu').value, appRef: $('#ar').value, giftId: $('#gf').value, location: l.Location, booth: l.Booth, qty: $('#qt').value, remarks: $('#rk').value, splitWith: [...document.querySelectorAll('.sp:checked')].map(c => c.value)});
+      const gname = $('#gf').selectedOptions[0].textContent, qn = $('#qt').value, cn = $('#cu').value.trim();
       say(r.duplicate ? 'Already saved.' : (r.split > 1 ? 'Saved · your share ' : 'Saved · ') + rm(r.total));
+      $('#ok').innerHTML = `<div class="card" style="border-color:#0b6e4f;background:#e8f5ef"><b>✓ ${r.duplicate ? 'Already saved' : 'Gift saved'}</b><br>${esc(gname)} ×${esc(qn)}${cn ? ' · ' + esc(cn) : ''}${r.duplicate ? '' : '<br>' + (r.split > 1 ? 'Your share: ' : 'Charged to you: ') + rm(r.total)}<br><span class="mut">${new Date().toLocaleTimeString('en-MY', {hour: '2-digit', minute: '2-digit'})}</span></div>`;
+      window.scrollTo(0, 0);
       id = crypto.randomUUID(); ['cu', 'ar', 'rk'].forEach(k => $('#' + k).value = ''); $('#qt').value = 1; document.querySelectorAll('.sp').forEach(c => c.checked = false);
-      boot = await api('me');
-    } catch (e) { say(e.message, 1); }
-    b.disabled = false;
+      api('me').then(b => { boot = b; }).catch(() => {});   // refresh in the background
+    } catch (e) {
+      say(e.message, 1);
+      $('#ok').innerHTML = `<div class="card" style="border-color:#b3261e"><b class="bad">Not saved</b><br>${esc(e.message)}</div>`;
+      window.scrollTo(0, 0);
+    }
+    b.disabled = false; b.textContent = 'Save gift';
   };
 }
 
